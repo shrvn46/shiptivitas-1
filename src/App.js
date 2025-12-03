@@ -2,7 +2,7 @@ import React, { Component } from 'react';
 import 'bootstrap/dist/css/bootstrap.css';
 import HomeTab from './HomeTab';
 import Navigation from './Navigation';
-import Board from './Board';
+import ShippingRequestsPage from './pages/ShippingRequestsPage';
 import './App.css';
 
 class App extends Component {
@@ -12,19 +12,23 @@ class App extends Component {
       selectedTab: 'home',
     };
   }
+
   renderShippingRequests() {
-    return (<Board />);
+    // render the new Kanban page for shipping requests
+    return (<ShippingRequestsPage />);
   }
 
   renderNavigation() {
-    return (<Navigation
-      onClick={(tabName) => this.changeTab(tabName)}
-      selectedTab={this.state.selectedTab}
-      />);
+    return (
+      <Navigation
+        onClick={(tabName) => this.changeTab(tabName)}
+        selectedTab={this.state.selectedTab}
+      />
+    );
   }
 
   renderTabContent() {
-    switch(this.state.selectedTab) {
+    switch (this.state.selectedTab) {
       case 'home':
       default:
         return HomeTab();
@@ -32,6 +36,7 @@ class App extends Component {
         return this.renderShippingRequests();
     }
   }
+
   render() {
     return (
       <div className="App">

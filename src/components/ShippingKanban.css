@@ -1,0 +1,67 @@
+/* src/components/ShippingKanban.css */
+
+.shipping-kanban-root {
+  padding: 16px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+}
+
+.kanban-board {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  overflow-x: auto;
+  padding-top: 8px;
+}
+
+.Swimlane-column {
+  min-width: 280px;
+  max-width: 340px;
+  background: #f8fafc;
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 2px 6px rgba(18, 24, 34, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+
+.lane-title {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.lane-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 60px;
+}
+
+.kanban-card {
+  padding: 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid rgba(10,10,10,0.06);
+  box-shadow: 0 1px 2px rgba(10,10,10,0.04);
+  cursor: grab;
+}
+
+.card--backlog {
+  border-left: 4px solid #9ca3af; /* grey */
+}
+.card--in-progress {
+  border-left: 4px solid #3b82f6; /* blue */
+}
+.card--complete {
+  border-left: 4px solid #10b981; /* green */
+}
+
+.lane-backlog { background: #f8fafc; }
+.lane-in-progress { background: #f0f9ff; }
+.lane-complete { background: #f6fffa; }
+
+@media (max-width: 720px) {
+  .kanban-board { gap: 10px; }
+  .Swimlane-column { min-width: 240px; }
+}
