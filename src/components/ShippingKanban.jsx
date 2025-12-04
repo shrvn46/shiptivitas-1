@@ -1,51 +1,70 @@
-// src/components/ShippingKanban.jsx
 import React, { Component } from "react";
+import PropTypes from "prop-types";
 import dragula from "dragula";
 import "dragula/dist/dragula.css";
 import "./ShippingKanban.css";
 
-/**
- ShippingKanban (class component)
- - Compatible with older React versions (no hooks)
- - Uses Dragula for drag detection, but cancels DOM mutation and updates React state
- - All tasks start in backlog (per acceptance criteria)
- Props:
-  - tasks: array of { id, title, description? }  (optional)
-  - onChange?: function({ id, fromLane, toLane, newIndex }) -> void (optional)
-*/
-
+/* Three lanes */
 var LANES = [
   { key: "backlog", title: "Backlog", colorClass: "lane-backlog" },
   { key: "in-progress", title: "In Progress", colorClass: "lane-in-progress" },
   { key: "complete", title: "Complete", colorClass: "lane-complete" },
 ];
 
-function toSafeString(val) {
-  if (val === null || typeof val === "undefined") return null;
-  return String(val);
-}
+// localStorage key for persistence
+var STORAGE_KEY = "shiptivitas-kanban-v1";
 
 export default class ShippingKanban extends Component {
   constructor(props) {
     super(props);
 
-    var tasks = props.tasks || [];
+    // unique suffix for generated ids
+    this._uniqueSeed = String(Date.now()) + "-" + Math.floor(Math.random() * 10000);
 
-    // initialize state: put all tasks into backlog per acceptance criteria
-    this.state = {
-      backlog: tasks.slice().map(function (t, idx) {
-        // ensure each initial task has at least a title (defensive)
-        return {
-          id: (typeof t.id !== "undefined" && t.id !== null) ? t.id : ("initial-" + idx),
-          title: t.title || ("Task " + (t.id || idx)),
-          description: t.description || "",
-        };
-      }),
+    // normalize incoming tasks (ensure stable string ids and fields)
+    var tasks = (props.tasks || []).map(function (t, idx) {
+      var hasId = t && typeof t.id !== "undefined" && t.id !== null;
+      var hasTitle = t && typeof t.title !== "undefined" && t.title !== null;
+      var hasDesc = t && typeof t.description !== "undefined" && t.description !== null;
+
+      return {
+        id: hasId ? String(t.id) : "auto-" + idx + "-" + this._uniqueSeed,
+        title: hasTitle ? String(t.title) : ("Task " + idx),
+        description: hasDesc ? String(t.description) : "",
+      };
+    }, this);
+
+    // default state (all tasks in backlog per acceptance criteria)
+    var defaultState = {
+      backlog: tasks.slice(),
       "in-progress": [],
       complete: [],
     };
 
-    // refs for Dragula containers
+    // try to load saved state from localStorage (if valid)
+    var loaded = null;
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object"
+            && Array.isArray(parsed.backlog)
+            && Array.isArray(parsed["in-progress"])
+            && Array.isArray(parsed.complete)) {
+          loaded = {
+            backlog: parsed.backlog,
+            "in-progress": parsed["in-progress"],
+            complete: parsed.complete
+          };
+        }
+      }
+    } catch (e) {
+      loaded = null;
+    }
+
+    this.state = loaded ? loaded : defaultState;
+
+    // refs must point to the element that *contains* the cards (lane-cards)
     this.refsMap = {
       backlog: React.createRef(),
       "in-progress": React.createRef(),
@@ -53,12 +72,12 @@ export default class ShippingKanban extends Component {
     };
 
     this.drake = null;
-    this.onChange = (props.onChange) ? props.onChange : function () {};
+    this.onChange = props.onChange || function () {};
   }
 
   componentDidMount() {
-    var self = this;
-    setTimeout(function () { self.initDragula(); }, 0);
+    // small delay to ensure refs are mounted
+    setTimeout(function () { this.initDragula(); }.bind(this), 0);
   }
 
   componentWillUnmount() {
@@ -66,23 +85,46 @@ export default class ShippingKanban extends Component {
   }
 
   componentDidUpdate(prevProps) {
+    // if parent sends new tasks prop, reset to that list (and persist)
     if (prevProps.tasks !== this.props.tasks) {
-      var tasks = this.props.tasks || [];
-      this.setState({
-        backlog: tasks.slice().map(function (t, idx) {
-          return {
-            id: (typeof t.id !== "undefined" && t.id !== null) ? t.id : ("initial-" + idx),
-            title: t.title || ("Task " + (t.id || idx)),
-            description: t.description || "",
-          };
-        }),
+      var tasks = (this.props.tasks || []).map(function (t, idx) {
+        var hasId = t && typeof t.id !== "undefined" && t.id !== null;
+        var hasTitle = t && typeof t.title !== "undefined" && t.title !== null;
+        var hasDesc = t && typeof t.description !== "undefined" && t.description !== null;
+
+        return {
+          id: hasId ? String(t.id) : "auto-" + idx + "-" + this._uniqueSeed,
+          title: hasTitle ? String(t.title) : ("Task " + idx),
+          description: hasDesc ? String(t.description) : "",
+        };
+      }, this);
+
+      var next = {
+        backlog: tasks,
         "in-progress": [],
         complete: [],
-      });
+      };
+
+      this.setState(next, function () { this._persistState(); }.bind(this));
+    }
+  }
+
+  // persist current board to localStorage
+  _persistState() {
+    try {
+      var snapshot = {
+        backlog: this.state.backlog || [],
+        "in-progress": this.state["in-progress"] || [],
+        complete: this.state.complete || [],
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (e) {
+      // ignore storage errors
     }
   }
 
   initDragula() {
+    // ensure single instance
     this.destroyDragula();
 
     var containers = [];
@@ -92,14 +134,42 @@ export default class ShippingKanban extends Component {
 
     var self = this;
 
-    this.drake = dragula(containers, {
-      moves: function (el, source, handle, sibling) { return true; },
-      accepts: function (el, target, source, sibling) { return true; },
+    var options = {
+      // robust moves: allow drag start when user clicks inside the card (or uses title)
+      moves: function (el, source, handle /*, sibling */) {
+        if (!handle) return false;
+
+        var node = handle;
+        if (node.nodeType === 3 && node.parentNode) node = node.parentNode;
+
+        var depth = 0;
+        while (node && depth < 20) {
+          if (node.classList && node.classList.contains) {
+            if (node.classList.contains("card-title") || node.classList.contains("drag-handle")) return true;
+            if (node.classList.contains("kanban-card")) return true;
+          }
+          if (node === el) break;
+          node = node.parentNode;
+          depth++;
+        }
+
+        try {
+          if (handle && handle.closest && handle.closest(".kanban-card")) return true;
+        } catch (e) {}
+
+        return false;
+      },
+      accepts: function () { return true; },
       copy: false,
       revertOnSpill: true,
       removeOnSpill: false,
-    });
+      mirrorContainer: (typeof document !== "undefined" && document.body) ? document.body : null,
+      direction: "vertical",
+    };
 
+    this.drake = dragula(containers, options);
+
+    // Drop handler: cancel DOM mutation and update React state (React is source of truth)
     this.drake.on("drop", function (el, target, source, sibling) {
       try {
         var idAttr = el.getAttribute("data-id");
@@ -118,14 +188,12 @@ export default class ShippingKanban extends Component {
           newIndex = len;
         }
 
-        // revert DOM mutation
+        // revert DOM mutation — keep React state authoritative
         try {
-          if (self.drake && typeof self.drake.cancel === "function") {
-            self.drake.cancel(true);
-          }
+          if (self.drake && typeof self.drake.cancel === "function") self.drake.cancel();
         } catch (e) {}
 
-        // update React state
+        // update React state based on id/title
         self.setState(function (prev) {
           var clonePrev = {
             backlog: (prev.backlog || []).slice(),
@@ -133,7 +201,7 @@ export default class ShippingKanban extends Component {
             complete: (prev.complete || []).slice(),
           };
 
-          // helper: find and remove by id or title and return item + fromLane + index
+          // find and remove by id or title, return item + fromLane + index
           function findAndRemoveByIdOrTitleWithIndex(targetId) {
             for (var laneKey in clonePrev) {
               if (!clonePrev.hasOwnProperty(laneKey)) continue;
@@ -151,9 +219,7 @@ export default class ShippingKanban extends Component {
           }
 
           var movedResult = null;
-          if (id) {
-            movedResult = findAndRemoveByIdOrTitleWithIndex(id);
-          }
+          if (id) movedResult = findAndRemoveByIdOrTitleWithIndex(id);
 
           if (!movedResult) {
             var draggedTitle = null;
@@ -162,9 +228,7 @@ export default class ShippingKanban extends Component {
               if (titleEl && titleEl.innerText) draggedTitle = String(titleEl.innerText).trim();
             } catch (e) { draggedTitle = null; }
 
-            if (draggedTitle) {
-              movedResult = findAndRemoveByIdOrTitleWithIndex(draggedTitle);
-            }
+            if (draggedTitle) movedResult = findAndRemoveByIdOrTitleWithIndex(draggedTitle);
           }
 
           var movedItem = null;
@@ -177,13 +241,10 @@ export default class ShippingKanban extends Component {
             originalLane = movedResult.fromLane;
           } else {
             var fallbackId = id || ("tmp-" + Date.now());
-            movedItem = {
-              id: fallbackId,
-              title: (el && el.querySelector && el.querySelector(".card-title") && el.querySelector(".card-title").innerText)
-                ? String(el.querySelector(".card-title").innerText).trim()
-                : ("Task " + fallbackId),
-              description: ""
-            };
+            var titleText = (el && el.querySelector && el.querySelector(".card-title") && el.querySelector(".card-title").innerText)
+              ? String(el.querySelector(".card-title").innerText).trim()
+              : ("Task " + fallbackId);
+            movedItem = { id: fallbackId, title: titleText, description: "" };
             originalIndex = null;
           }
 
@@ -191,13 +252,10 @@ export default class ShippingKanban extends Component {
 
           var destArr = clonePrev[toLane] || [];
 
-          // If moving within the same lane and originalIndex is known, adjust newIndex
+          // adjust index if moving within same lane
           var boundedIndex = newIndex;
           if (originalLane === toLane && typeof originalIndex === "number") {
-            // If the original item was before the target position, removing it shifts target left by 1
-            if (originalIndex < boundedIndex) {
-              boundedIndex = boundedIndex - 1;
-            }
+            if (originalIndex < boundedIndex) boundedIndex = boundedIndex - 1;
           }
 
           if (boundedIndex < 0) boundedIndex = 0;
@@ -205,15 +263,21 @@ export default class ShippingKanban extends Component {
 
           destArr.splice(boundedIndex, 0, movedItem);
 
-          // callback with fromLane info (prefer real fromLane if we found it)
+          // ensure clonePrev updated
+          clonePrev[toLane] = destArr;
+
+          // callback
           try {
             self.onChange({ id: movedItem.id, fromLane: (movedResult ? movedResult.fromLane : fromLane), toLane: toLane, newIndex: boundedIndex });
           } catch (e) {}
 
           return clonePrev;
+        }, function () {
+          // persist after setState completes
+          try { self._persistState(); } catch (e) {}
         });
       } catch (outerErr) {
-        try { if (self.drake && typeof self.drake.cancel === "function") self.drake.cancel(true); } catch (e) {}
+        try { if (self.drake && typeof self.drake.cancel === "function") self.drake.cancel(); } catch (e) {}
       }
     });
   }
@@ -235,7 +299,7 @@ export default class ShippingKanban extends Component {
         </div>
 
         <div className="kanban-board">
-          {LANES.map((lane) => {
+          {LANES.map(function (lane) {
             var laneItems = state[lane.key] || [];
             var count = laneItems.length || 0;
 
@@ -243,42 +307,50 @@ export default class ShippingKanban extends Component {
               <div
                 key={lane.key}
                 className={"Swimlane-column Kanban-lane " + lane.colorClass}
-                ref={this.refsMap[lane.key]}
-                data-lane={lane.key}
-                role="region"
-                aria-label={lane.title}
               >
                 <div className="lane-title">
                   <span>{lane.title}</span>
                   <span className="lane-count">({count})</span>
                 </div>
 
-                <div className="lane-cards">
-                  {laneItems.map((task, idx) => {
-                    var safeId = toSafeString((task && (typeof task.id !== "undefined" && task.id !== null)) ? task.id : null)
-                      || toSafeString((task && task.title) ? task.title : null)
-                      || ("lane-" + lane.key + "-" + idx);
-
-                    var keyVal = safeId;
+                {/* IMPORTANT: attach ref & data-lane to the element that contains card elements */}
+                <div
+                  className="lane-cards"
+                  ref={this.refsMap[lane.key]}
+                  data-lane={lane.key}
+                >
+                  {laneItems.map(function (task) {
+                    var stableId = String((task && (typeof task.id !== "undefined" && task.id !== null)) ? task.id : ("lane-" + lane.key + "-" + this._uniqueSeed));
+                    var keyVal = lane.key + "-" + stableId; // stable key (no idx)
 
                     return (
                       <div
                         key={keyVal}
                         className={"kanban-card card--" + lane.key}
-                        data-id={safeId}
+                        data-id={stableId}
                         title={task && task.description ? task.description : ""}
                       >
                         <div className="card-title">{(task && task.title) ? task.title : "Untitled Task"}</div>
                         {(task && task.description) ? <div className="card-desc">{task.description}</div> : null}
                       </div>
                     );
-                  })}
+                  }, this)}
                 </div>
               </div>
             );
-          })}
+          }, this)}
         </div>
       </div>
     );
   }
 }
+
+ShippingKanban.propTypes = {
+  tasks: PropTypes.arrayOf(PropTypes.object),
+  onChange: PropTypes.func,
+};
+
+ShippingKanban.defaultProps = {
+  tasks: [],
+  onChange: function () {},
+};
